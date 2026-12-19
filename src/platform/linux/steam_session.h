@@ -41,6 +41,7 @@ namespace steam_session {
     std::string xdg_current_desktop;  ///< `XDG_CURRENT_DESKTOP` environment value.
     std::string cgroup;  ///< Process cgroup membership.
     bool metadata_readable {true};  ///< Whether required process metadata was read safely.
+    bool client_updater {false};  ///< Whether this is the window process of a running Steam client update.
   };
 
   /**
@@ -58,6 +59,7 @@ namespace steam_session {
     std::string dbus_session_bus_address;  ///< Resident session bus address.
     std::string xdg_session_type;  ///< Resident display protocol classification.
     std::string xdg_current_desktop;  ///< Resident desktop identity.
+    bool client_updating {false};  ///< Whether Steam is updating itself and cannot accept a shutdown request yet.
     bool allows_authless_xwayland {false};  ///< Whether the exact SteamOS vendor unit pair permits an omitted `XAUTHORITY`.
   };
 
@@ -197,6 +199,8 @@ namespace steam_session {
    * @brief Select one resident Steam environment from an immutable process snapshot.
    *
    * Selection validates the unique current-user `steam` executable itself.
+   * Steam may run a launcher and a nested client, or an update window, under
+   * one parent chain. The outermost process represents that single instance.
    * Steam-family game children outside the target do not invalidate a vendor
    * Game Mode endpoint; singleton placement checks remain the responsibility
    * of `classify_instance_location()`.

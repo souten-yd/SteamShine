@@ -138,6 +138,28 @@ namespace steam_session {
     }
 
     /**
+     * @brief Check whether another Steam client process started this one.
+     *
+     * @param record Steam client process to inspect.
+     * @param by_pid Records indexed by PID.
+     * @return True when the parent chain contains a Steam client of the same user.
+     */
+    bool has_steam_parent(const process_record_t &record, const std::unordered_map<int, const process_record_t *> &by_pid) {
+      int current_pid {record.parent_pid};
+      for (size_t depth {}; current_pid > 0 && current_pid != record.pid && depth < by_pid.size(); ++depth) {
+        const auto current {by_pid.find(current_pid)};
+        if (current == by_pid.end()) {
+          return false;
+        }
+        if (current->second->executable_name == "steam" && current->second->uid == record.uid) {
+          return true;
+        }
+        current_pid = current->second->parent_pid;
+      }
+      return false;
+    }
+
+    /**
      * @brief Check direct environment or cgroup membership in a target Gamescope.
      *
      * @param record Steam-family process metadata.
@@ -267,6 +289,11 @@ namespace steam_session {
       record.dbus_session_bus_address = environment_value(environment_contents, "DBUS_SESSION_BUS_ADDRESS");
       record.xdg_session_type = environment_value(environment_contents, "XDG_SESSION_TYPE");
       record.xdg_current_desktop = environment_value(environment_contents, "XDG_CURRENT_DESKTOP");
+      if (record.executable_name == "steam") {
+        std::ifstream command_file {process_directory / "cmdline", std::ios::binary};
+        const std::string command {std::istreambuf_iterator<char> {command_file}, {}};
+        record.client_updater = command.find(std::string {"\0-child-update-ui\0", 18}) != std::string::npos;
+      }
       return record;
     }
 #endif
@@ -573,11 +600,19 @@ namespace steam_session {
       by_pid.emplace(record.pid, &record);
     }
     const process_record_t *resident {};
+    bool client_updating {};
     for (const auto &record : records) {
       if (record.executable_name != "steam" || record.uid != current_uid) {
         continue;
       }
-      if (record.start_time == 0 || !record.metadata_readable || !belongs_to_target(record, target, by_pid) || resident) {
+      if (record.start_time == 0 || !record.metadata_readable || !belongs_to_target(record, target, by_pid)) {
+        return std::nullopt;
+      }
+      client_updating = client_updating || record.client_updater;
+      if (has_steam_parent(record, by_pid)) {
+        continue;
+      }
+      if (resident) {
         return std::nullopt;
       }
       resident = &record;
@@ -597,6 +632,7 @@ namespace steam_session {
       .dbus_session_bus_address = resident->dbus_session_bus_address,
       .xdg_session_type = resident->xdg_session_type,
       .xdg_current_desktop = resident->xdg_current_desktop,
+      .client_updating = client_updating,
       .allows_authless_xwayland = belongs_to_vendor_game_mode(*resident, target),
     };
   }

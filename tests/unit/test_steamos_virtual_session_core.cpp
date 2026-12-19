@@ -995,6 +995,35 @@ namespace {
     auto duplicate {steam};
     duplicate.pid = 102;
     EXPECT_FALSE(steam_session::select_resident_environment({gamescope, steam, duplicate}, target, 1000));
+
+    // SteamOS runs the client below its launcher through a runtime container.
+    const steam_session::process_record_t container {
+      .pid = 110,
+      .uid = 1000,
+      .parent_pid = 101,
+      .start_time = 40,
+      .executable_name = "srt-client-container",
+      .cgroup = target.cgroup,
+    };
+    auto nested_client {steam};
+    nested_client.pid = 111;
+    nested_client.parent_pid = 110;
+    const auto nested {steam_session::select_resident_environment({gamescope, nested_client, container, steam}, target, 1000)};
+    ASSERT_TRUE(nested);
+    EXPECT_EQ(nested->steam_pid, 101);
+    EXPECT_FALSE(nested->client_updating);
+
+    auto updater {nested_client};
+    updater.parent_pid = 101;
+    updater.client_updater = true;
+    const auto updating {steam_session::select_resident_environment({gamescope, steam, updater}, target, 1000)};
+    ASSERT_TRUE(updating);
+    EXPECT_EQ(updating->steam_pid, 101);
+    EXPECT_TRUE(updating->client_updating);
+
+    auto cyclic {steam};
+    cyclic.parent_pid = 101;
+    EXPECT_TRUE(steam_session::select_resident_environment({gamescope, cyclic}, target, 1000));
   }
 
   /**

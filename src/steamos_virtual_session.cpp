@@ -401,6 +401,8 @@ namespace steamos_virtual_session {
                       << " elapsed_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     }
 
+    constexpr auto steam_update_grace {std::chrono::seconds {60}};  ///< Time a Steam client update may finish after the client leaves.
+
     /**
      * @brief Ask the verified Steam singleton in an owned Gamescope to exit cleanly.
      *
@@ -413,7 +415,16 @@ namespace steamos_virtual_session {
      * @return True when Steam was absent or the verified process exited.
      */
     bool gracefully_shutdown_owned_steam(const steam_session::target_session_t &target, const std::chrono::seconds timeout) {
-      const auto resident {steam_session::verified_resident_environment(target)};
+      auto resident {steam_session::verified_resident_environment(target)};
+      if (resident && resident->client_updating) {
+        // Removing the display now would abort the update and repeat it on the next connection.
+        BOOST_LOG(info) << "STEAM_OWNED_SHUTDOWN result=waiting_for_client_update pid=" << resident->steam_pid;
+        const auto update_deadline {std::chrono::steady_clock::now() + steam_update_grace};
+        while (resident && resident->client_updating && std::chrono::steady_clock::now() < update_deadline) {
+          std::this_thread::sleep_for(std::chrono::milliseconds {250});
+          resident = steam_session::verified_resident_environment(target);
+        }
+      }
       if (!resident) {
         BOOST_LOG(info) << "STEAM_OWNED_SHUTDOWN result=not_running_or_unverified";
         return true;
@@ -459,6 +470,10 @@ namespace steamos_virtual_session {
         int child_status {};
         if (!child_reaped && ::waitpid(shutdown_child, &child_status, WNOHANG) == shutdown_child) {
           child_reaped = true;
+          if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0) {
+            BOOST_LOG(warning) << "STEAM_OWNED_SHUTDOWN result=request_failed status=" << child_status;
+            return false;
+          }
         }
         const auto current_identity {gamescope_source::read_process_identity(resident->steam_pid)};
         if (!current_identity) {
