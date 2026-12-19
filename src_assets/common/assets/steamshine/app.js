@@ -1775,7 +1775,7 @@ function normalizeTerminalPrefs(raw, defaultFont) {
     fontSize: clampTerminalFont(source.fontSize ?? defaultFont),
     keysHidden: source.keysHidden === true,
     autoRows: source.autoRows !== false,
-    fullscreen: source.fullscreen === true,
+    fullscreen: false, // Always reopen with the page navigation visible.
   };
 }
 
@@ -1799,7 +1799,7 @@ function terminalLayoutForLevel(level, prefs) {
 /**
  * @brief Pick the lightest density level that yields enough rows.
  *
- * @param rowsAtLevel Callback that applies a level and returns the resulting row count.
+ * @param rowsAtLevel Callback that applies a level and returns the row count it would allow.
  * @param minRows Rows wanted.
  * @return The first sufficient level, or the maximum level when none is.
  */
@@ -2000,10 +2000,11 @@ async function renderTerminal() {
       }
       const rowsAtLevel = (level) => {
         applyLayout(terminalLayoutForLevel(level, terminalPrefs));
-        fitAddon.fit();
-        return terminalInstance.rows;
+        return fitAddon.proposeDimensions()?.rows || 0;
       };
       const level = terminalPrefs.autoRows ? pickTerminalLevel(rowsAtLevel, TERMINAL_MIN_ROWS) : (rowsAtLevel(0), 0);
+      // Measure every candidate first so the PTY only sees the final size.
+      fitAddon.fit();
       root.dataset.densityLevel = String(level);
       connection.title = `${terminalInstance.cols} columns x ${terminalInstance.rows} rows`;
     });

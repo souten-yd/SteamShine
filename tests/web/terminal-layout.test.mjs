@@ -25,6 +25,7 @@ assert.equal(api.normalizeTerminalPrefs({ fontSize: 99 }, 12).fontSize, 20);
 assert.equal(api.normalizeTerminalPrefs({ fontSize: 1 }, 12).fontSize, 8);
 assert.equal(api.normalizeTerminalPrefs('garbage', 13).fontSize, 13);
 assert.equal(api.normalizeTerminalPrefs({ autoRows: false }, 12).autoRows, false);
+assert.equal(api.normalizeTerminalPrefs({ fullscreen: true }, 12).fullscreen, false, 'full screen must not survive a reload');
 
 // Levels give up chrome monotonically and never raise the font above the user's choice.
 const prefs = { fontSize: 13, keysHidden: false, autoRows: true, fullscreen: false };
