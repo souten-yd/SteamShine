@@ -3,6 +3,7 @@
  * @brief Definitions for audio control on Linux.
  */
 // standard includes
+#include <atomic>
 #include <bitset>
 #include <sstream>
 #include <thread>
@@ -17,6 +18,7 @@
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
+#include "src/platform/linux/pulse_operation.h"
 #include "src/thread_safe.h"
 
 namespace platf {
@@ -302,6 +304,8 @@ namespace platf {
       std::unique_ptr<safe::event_t<ctx_event_e>> events;  ///< Event queue receiving PulseAudio context state changes.
       std::unique_ptr<std::function<void(ctx_t::pointer)>> events_cb;  ///< Callback that translates PulseAudio context updates into events.
 
+      std::atomic<bool> context_closed {false};  ///< Whether the PulseAudio context failed or terminated.
+
       std::jthread worker;  ///< Thread running the PulseAudio mainloop.
 
       /**
@@ -321,10 +325,12 @@ namespace platf {
               break;
             case PA_CONTEXT_TERMINATED:
               BOOST_LOG(debug) << "PulseAudio context terminated"sv;
+              context_closed.store(true, std::memory_order_release);
               events->raise(terminated);
               break;
             case PA_CONTEXT_FAILED:
               BOOST_LOG(debug) << "PulseAudio context failed"sv;
+              context_closed.store(true, std::memory_order_release);
               events->raise(failed);
               break;
             case PA_CONTEXT_CONNECTING:
@@ -387,7 +393,9 @@ namespace platf {
           ),
         };
 
-        alarm->wait();
+        if (!wait_for_operation(static_cast<bool>(op), *alarm, context_closed)) {
+          return PA_INVALID_INDEX;
+        }
         return *alarm->status();
       }
 
@@ -408,7 +416,11 @@ namespace platf {
           pa_context_unload_module(ctx.get(), i, success_cb, alarm.get())
         };
 
-        alarm->wait();
+        if (!wait_for_operation(static_cast<bool>(op), *alarm, context_closed)) {
+          // A closed server has already dropped the modules loaded through it.
+          BOOST_LOG(debug) << "PulseAudio closed before unloading null-sink with index ["sv << i << ']';
+          return -1;
+        }
 
         if (*alarm->status()) {
           BOOST_LOG(error) << "Couldn't unload null-sink with index ["sv << i << "]: "sv << pa_strerror(pa_context_errno(ctx.get()));
@@ -471,9 +483,7 @@ namespace platf {
           return std::nullopt;
         }
 
-        alarm->wait();
-
-        if (*alarm->status()) {
+        if (!wait_for_operation(static_cast<bool>(op), *alarm, context_closed) || *alarm->status()) {
           return std::nullopt;
         }
 
@@ -531,6 +541,7 @@ namespace platf {
           if (!server_info) {
             BOOST_LOG(error) << "Couldn't get pulseaudio server info: "sv << pa_strerror(pa_context_errno(ctx));
             alarm->ring(-1);
+            return;
           }
 
           if (server_info->default_sink_name) {
@@ -540,7 +551,7 @@ namespace platf {
         };
 
         op_t server_op {pa_context_get_server_info(ctx.get(), cb<pa_server_info *>, &server_f)};
-        alarm->wait();
+        wait_for_operation(static_cast<bool>(server_op), *alarm, context_closed);
         // No need to check status. If it failed just return default name.
         return sink_name;
       }
@@ -576,7 +587,7 @@ namespace platf {
 
         op_t sink_op {pa_context_get_sink_info_by_name(ctx.get(), sink_name.c_str(), cb<pa_sink_info *>, &sink_f)};
 
-        alarm->wait();
+        wait_for_operation(static_cast<bool>(sink_op), *alarm, context_closed);
         // No need to check status. If it failed just return default name.
         BOOST_LOG(info) << "Found default monitor by name: "sv << monitor_name;
         return monitor_name;
@@ -641,7 +652,10 @@ namespace platf {
           return -1;
         }
 
-        alarm->wait();
+        if (!wait_for_operation(static_cast<bool>(op), *alarm, context_closed)) {
+          BOOST_LOG(error) << "PulseAudio closed while setting default-sink ["sv << sink << ']';
+          return -1;
+        }
         if (*alarm->status()) {
           BOOST_LOG(error) << "Couldn't set default-sink ["sv << sink << "]: "sv << pa_strerror(pa_context_errno(ctx.get()));
 
@@ -659,11 +673,13 @@ namespace platf {
         unload_null(index.surround71);
 
         if (worker.joinable()) {
-          pa_context_disconnect(ctx.get());
-
-          KITTY_WHILE_LOOP(auto event = events->pop(), event != terminated && event != failed, {
-            event = events->pop();
-          })
+          // A context that already closed emits no further state events.
+          if (!context_closed.load(std::memory_order_acquire)) {
+            pa_context_disconnect(ctx.get());
+            while (!context_closed.load(std::memory_order_acquire)) {
+              events->pop();
+            }
+          }
 
           pa_mainloop_quit(loop.get(), 0);
           worker.join();
