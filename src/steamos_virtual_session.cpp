@@ -8,6 +8,7 @@
 #include "logging.h"
 #include "platform/linux/gamescope_source.h"
 #include "platform/linux/host_desktop_endpoint.h"
+#include "platform/linux/process_group.h"
 #include "platform/linux/steam_session.h"
 #include "rtsp.h"
 #include "steamshine_addons.h"
@@ -356,7 +357,7 @@ namespace steamos_virtual_session {
      * @return True when at least one process in the owned group remains alive.
      */
     bool process_group_exists(const pid_t process_group) {
-      return ::kill(-process_group, 0) == 0 || errno == EPERM;
+      return platf::process_group::exists(process_group);
     }
 
     /**
@@ -394,15 +395,10 @@ namespace steamos_virtual_session {
       if (process_group <= 0) {
         return;
       }
-      ::kill(-process_group, SIGTERM);
-      const auto deadline {std::chrono::steady_clock::now() + timeout};
-      while (process_group_exists(process_group) && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::sleep_for(std::chrono::milliseconds {50});
-      }
-      if (process_group_exists(process_group)) {
-        ::kill(-process_group, SIGKILL);
-      }
-      ::waitpid(process_group, nullptr, WNOHANG);
+      const auto started {std::chrono::steady_clock::now()};
+      const bool graceful {platf::process_group::stop(process_group, timeout)};
+      BOOST_LOG(info) << "SESSION_PROCESS_GROUP_STOPPED pid=" << process_group << " graceful=" << graceful
+                      << " elapsed_ms=" << std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     }
 
     /**
