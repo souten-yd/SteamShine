@@ -1533,3 +1533,48 @@ pre {
 .shortcut-head h4, #shortcut-editor h4 { margin: 0; overflow-wrap: anywhere; }
 .combo-order { display: inline-grid; place-items: center; width: 1.2rem; height: 1.2rem; margin-right: 0.35rem; border-radius: 50%; background: #0b0c0e; color: var(--chrome-2); font-size: 0.7rem; }
 .field-label { font-size: 0.85rem; color: var(--text-faint); }
+
+/* ---- Terminal: view controls and row-preserving density levels ----
+ * app.js (terminalLayoutForLevel) sets data-hide-tabs / data-minimal-header on
+ * .terminal-root when a phone screen would otherwise leave fewer than 24 rows. */
+.terminal-view {
+  display: inline-flex;
+  gap: 0.2rem;
+  flex-shrink: 0;
+}
+
+.terminal-view button[aria-pressed="false"] {
+  opacity: 0.55;
+}
+
+.terminal-keybar[hidden] {
+  display: none;
+}
+
+.terminal-root[data-hide-tabs="true"] .terminal-tabs {
+  display: none;
+}
+
+.terminal-root[data-minimal-header="true"] .terminal-actions > :not(.terminal-view):not(.terminal-connection) {
+  display: none;
+}
+
+.terminal-root[data-minimal-header="true"] .terminal-header {
+  padding: 0.2rem 0.3rem;
+}
+
+.terminal-root.terminal-fullscreen {
+  position: fixed;
+  inset: 0 0 auto 0;
+  z-index: 2000;
+  width: 100vw;
+  max-width: none;
+  border-radius: 0;
+  border: 0;
+  box-shadow: none;
+}
+
+html.terminal-fullscreen-active,
+html.terminal-fullscreen-active body {
+  overflow: hidden;
+}

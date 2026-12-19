@@ -1753,6 +1753,65 @@ function installTerminalTouchScroller(host, terminal, scrollRemote) {
   };
 }
 
+// BEGIN terminal-layout (pure helpers; tests/web/terminal-layout.test.mjs evaluates this block)
+/** Rows a full-screen CLI needs for dialogs such as the Claude Code workspace-trust screen. */
+const TERMINAL_MIN_ROWS = 24;
+const TERMINAL_FONT_MIN = 8;
+const TERMINAL_FONT_MAX = 20;
+const TERMINAL_MAX_LEVEL = 5;
+const TERMINAL_PREFS_KEY = 'steamshine:terminal:prefs';
+
+/** @brief Clamp a terminal font size to the supported range. */
+function clampTerminalFont(size) {
+  const value = Math.round(Number(size));
+  if (!Number.isFinite(value)) return 12;
+  return Math.min(TERMINAL_FONT_MAX, Math.max(TERMINAL_FONT_MIN, value));
+}
+
+/** @brief Normalize stored terminal view preferences (unknown or corrupt input yields defaults). */
+function normalizeTerminalPrefs(raw, defaultFont) {
+  const source = raw && typeof raw === 'object' ? raw : {};
+  return {
+    fontSize: clampTerminalFont(source.fontSize ?? defaultFont),
+    keysHidden: source.keysHidden === true,
+    autoRows: source.autoRows !== false,
+    fullscreen: source.fullscreen === true,
+  };
+}
+
+/**
+ * @brief Describe the terminal chrome at a density level.
+ *
+ * Level 0 is the user's own choice. Each higher level gives up one more piece of
+ * chrome (font, tab row, key bar, action buttons, smallest font) so a narrow
+ * phone screen can still show TERMINAL_MIN_ROWS rows to full-screen CLIs.
+ */
+function terminalLayoutForLevel(level, prefs) {
+  const layout = { fontSize: clampTerminalFont(prefs.fontSize), hideTabs: false, hideKeys: Boolean(prefs.keysHidden), minimalHeader: false };
+  if (level >= 1) layout.fontSize = Math.min(layout.fontSize, 10);
+  if (level >= 2) layout.hideTabs = true;
+  if (level >= 3) layout.hideKeys = true;
+  if (level >= 4) layout.minimalHeader = true;
+  if (level >= 5) layout.fontSize = TERMINAL_FONT_MIN;
+  return layout;
+}
+
+/**
+ * @brief Pick the lightest density level that yields enough rows.
+ *
+ * @param rowsAtLevel Callback that applies a level and returns the resulting row count.
+ * @param minRows Rows wanted.
+ * @return The first sufficient level, or the maximum level when none is.
+ */
+function pickTerminalLevel(rowsAtLevel, minRows) {
+  for (let level = 0; level < TERMINAL_MAX_LEVEL; level += 1) {
+    if (rowsAtLevel(level) >= minRows) return level;
+  }
+  rowsAtLevel(TERMINAL_MAX_LEVEL);
+  return TERMINAL_MAX_LEVEL;
+}
+// END terminal-layout
+
 /** @brief Render a ControlDeck-style multi-session PTY terminal. */
 async function renderTerminal() {
   let status = await json(await api('/terminal/status'));
@@ -1786,6 +1845,13 @@ async function renderTerminal() {
         <div class="terminal-actions">
           <span class="terminal-connection" id="term-connection"><span></span>${active ? 'Connecting…' : 'No active session'}</span>
           <a id="term-trust" class="btn btn-ghost btn-sm" href="https://${escapeHtml(location.hostname)}:${Number(status.ws_port)}/" target="_blank" rel="noopener" hidden>Trust connection</a>
+          <span class="terminal-view" role="group" aria-label="Terminal view">
+            <button type="button" id="term-font-down" class="btn-ghost btn-sm" aria-label="Smaller text" title="Smaller text (more rows)" ${active ? '' : 'disabled'}>A&minus;</button>
+            <button type="button" id="term-font-up" class="btn-ghost btn-sm" aria-label="Larger text" title="Larger text" ${active ? '' : 'disabled'}>A+</button>
+            <button type="button" id="term-keys" class="btn-ghost btn-sm" aria-pressed="true" title="Show or hide the key bar" ${active ? '' : 'disabled'}>Keys</button>
+            <button type="button" id="term-auto" class="btn-ghost btn-sm" aria-pressed="true" title="Automatically make room for ${TERMINAL_MIN_ROWS} rows" ${active ? '' : 'disabled'}>Rows</button>
+            <button type="button" id="term-full" class="btn-ghost btn-sm" aria-pressed="false" title="Full screen" ${active ? '' : 'disabled'}>Full</button>
+          </span>
           <button type="button" id="term-copy" class="btn-ghost btn-sm" ${active ? '' : 'disabled'}>Copy</button>
           <button type="button" id="term-paste" class="btn-ghost btn-sm" ${active ? '' : 'disabled'}>Paste</button>
           <button type="button" id="term-new" class="btn-primary btn-sm">+ New</button>
@@ -1831,13 +1897,18 @@ async function renderTerminal() {
   const connection = document.querySelector('#term-connection');
   const trustConnection = document.querySelector('#term-trust');
   const ctrlButton = document.querySelector('[data-key="ControlLeft"]');
+  const defaultFont = matchMedia('(max-width: 600px)').matches ? 12 : 13;
+  let storedPrefs = null;
+  try { storedPrefs = JSON.parse(localStorage.getItem(TERMINAL_PREFS_KEY) || 'null'); } catch { storedPrefs = null; }
+  const terminalPrefs = normalizeTerminalPrefs(storedPrefs, defaultFont);
+  const savePrefs = () => { try { localStorage.setItem(TERMINAL_PREFS_KEY, JSON.stringify(terminalPrefs)); } catch { /* private mode */ } };
   const fitAddon = new window.FitAddon.FitAddon();
   terminalInstance = new window.Terminal({
     convertEol: true,
     cursorBlink: true,
     cursorStyle: 'bar',
     fontFamily: '"Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace',
-    fontSize: matchMedia('(max-width: 600px)').matches ? 12 : 13,
+    fontSize: terminalPrefs.fontSize,
     lineHeight: 1.15,
     scrollback: 10000,
     scrollOnUserInput: true,
@@ -1882,7 +1953,36 @@ async function renderTerminal() {
     trustConnection.hidden = !offerTrust;
   };
 
-  /** @brief Apply the visible viewport height and fit xterm on the next frame. */
+  const keysButton = document.querySelector('#term-keys');
+  const autoButton = document.querySelector('#term-auto');
+  const fullButton = document.querySelector('#term-full');
+  const keybar = document.querySelector('.terminal-keybar');
+
+  /** @brief Apply one density layout to the chrome and xterm font (no fit). */
+  const applyLayout = (layout) => {
+    root.dataset.hideTabs = String(layout.hideTabs);
+    root.dataset.minimalHeader = String(layout.minimalHeader);
+    if (keybar) keybar.hidden = layout.hideKeys;
+    if (terminalInstance.options.fontSize !== layout.fontSize) terminalInstance.options.fontSize = layout.fontSize;
+  };
+
+  /** @brief Reflect the stored preferences on the toggle buttons and the root. */
+  const syncViewControls = () => {
+    keysButton.setAttribute('aria-pressed', String(!terminalPrefs.keysHidden));
+    autoButton.setAttribute('aria-pressed', String(terminalPrefs.autoRows));
+    fullButton.setAttribute('aria-pressed', String(terminalPrefs.fullscreen));
+    root.classList.toggle('terminal-fullscreen', terminalPrefs.fullscreen);
+    document.documentElement.classList.toggle('terminal-fullscreen-active', terminalPrefs.fullscreen);
+  };
+  syncViewControls();
+
+  /**
+   * @brief Apply the visible viewport height, then fit xterm on the next frame.
+   *
+   * When automatic rows are on, give up chrome step by step (see
+   * terminalLayoutForLevel) until the PTY has at least TERMINAL_MIN_ROWS rows.
+   * xterm's resize event reports the final size to the PTY.
+   */
   const scheduleFit = () => {
     if (disposed || composing || fitFrame) return;
     fitFrame = requestAnimationFrame(() => {
@@ -1890,9 +1990,22 @@ async function renderTerminal() {
       if (disposed || composing || !host.isConnected) return;
       const viewport = window.visualViewport;
       const visibleBottom = (viewport?.offsetTop || 0) + (viewport?.height || innerHeight);
-      const bottomChrome = matchMedia('(max-width: 860px)').matches ? 68 : 16;
-      root.style.height = `${Math.max(260, visibleBottom - root.getBoundingClientRect().top - bottomChrome)}px`;
-      fitAddon.fit();
+      if (terminalPrefs.fullscreen) {
+        root.style.top = `${viewport?.offsetTop || 0}px`;
+        root.style.height = `${Math.max(120, viewport?.height || innerHeight)}px`;
+      } else {
+        root.style.top = '';
+        const bottomChrome = matchMedia('(max-width: 860px)').matches ? 68 : 16;
+        root.style.height = `${Math.max(260, visibleBottom - root.getBoundingClientRect().top - bottomChrome)}px`;
+      }
+      const rowsAtLevel = (level) => {
+        applyLayout(terminalLayoutForLevel(level, terminalPrefs));
+        fitAddon.fit();
+        return terminalInstance.rows;
+      };
+      const level = terminalPrefs.autoRows ? pickTerminalLevel(rowsAtLevel, TERMINAL_MIN_ROWS) : (rowsAtLevel(0), 0);
+      root.dataset.densityLevel = String(level);
+      connection.title = `${terminalInstance.cols} columns x ${terminalInstance.rows} rows`;
     });
   };
 
@@ -1953,6 +2066,17 @@ async function renderTerminal() {
   }));
   const helperSequences = { enter: '\r', interrupt: '\x03', eof: '\x04', suspend: '\x1a', clear: '\x0c' };
   document.querySelectorAll('.terminal-keybar [data-seq]').forEach((button) => button.addEventListener('click', () => sendInput(helperSequences[button.dataset.seq] || '')));
+
+  const changeView = (mutate) => { mutate(); savePrefs(); syncViewControls(); scheduleFit(); };
+  document.querySelector('#term-font-down').onclick = () => changeView(() => { terminalPrefs.fontSize = clampTerminalFont(terminalPrefs.fontSize - 1); });
+  document.querySelector('#term-font-up').onclick = () => changeView(() => { terminalPrefs.fontSize = clampTerminalFont(terminalPrefs.fontSize + 1); });
+  keysButton.onclick = () => changeView(() => { terminalPrefs.keysHidden = !terminalPrefs.keysHidden; });
+  autoButton.onclick = () => changeView(() => { terminalPrefs.autoRows = !terminalPrefs.autoRows; });
+  fullButton.onclick = () => changeView(() => { terminalPrefs.fullscreen = !terminalPrefs.fullscreen; });
+  document.querySelectorAll('.terminal-view button').forEach((button) => {
+    button.addEventListener('pointerdown', (event) => event.preventDefault());
+    button.addEventListener('mousedown', (event) => event.preventDefault());
+  });
 
   document.querySelector('#term-copy').onclick = async () => {
     const selected = terminalInstance.getSelection();
@@ -2086,6 +2210,7 @@ async function renderTerminal() {
     terminalSocket = null;
     terminalInstance?.dispose();
     terminalInstance = null;
+    document.documentElement.classList.remove('terminal-fullscreen-active');
   };
 
   scheduleFit();
