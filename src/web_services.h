@@ -19,6 +19,9 @@
 // lib includes
 #include <nlohmann/json.hpp>
 
+// local includes
+#include "platform/linux/steam_session.h"
+
 namespace video {
   struct config_t;
 }
@@ -347,6 +350,27 @@ namespace web {
      */
     nlohmann::json snapshot() const;
   };
+
+  /**
+   * @brief Observed host activity used to judge whether power actions are safe.
+   */
+  struct host_activity_t {
+    int active_streams {0};  ///< Number of active streaming sessions.
+    bool application_running {false};  ///< Whether SteamShine retains a launched application.
+    steam_session::game_activity_e game {steam_session::game_activity_e::unknown};  ///< Steam game activity.
+    bool lifecycle_pending {false};  ///< Whether a service or host stop is already in progress.
+  };
+
+  /**
+   * @brief Describe host activity and whether a power action would interrupt it.
+   *
+   * Undetermined game activity blocks power actions. A retained application is
+   * only a caution because an idle Big Picture session also counts as one.
+   *
+   * @param activity Observed host activity.
+   * @return Versioned JSON activity document.
+   */
+  nlohmann::json host_activity_json(const host_activity_t &activity);
 
   /**
    * @brief Network class assigned to automatically recorded clients.

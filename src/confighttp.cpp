@@ -2770,6 +2770,37 @@ namespace confighttp {
   }
 
   /**
+   * @brief Report streaming and game activity so callers can judge power actions.
+   *
+   * Accepts either a SteamShine browser session or basic authentication, so
+   * non-browser automation does not need to create a login session.
+   *
+   * The response is a point-in-time observation, not a lock. `power.safe` is
+   * true only when `power.blockers` is empty.
+   *
+   * @param response The HTTP response object.
+   * @param request The HTTP request object.
+   *
+   * @api_examples{/api/steamshine/v1/host/activity| GET| null}
+   */
+  void steamshine_host_activity(const resp_https_t &response, const req_https_t &request) {
+    const auto authorization {request->header.find("authorization")};
+    const bool basic {authorization != request->header.end() && authorization->second.starts_with("Basic ")};
+    if (basic ? !authenticate(response, request) : require_steamshine_session(response, request).empty()) {
+      return;
+    }
+    send_steamshine_response(
+      response,
+      web::host_activity_json({
+        .active_streams = rtsp_stream::session_count(),
+        .application_running = proc::proc.running() > 0,
+        .game = steam_session::inspect_game_activity(),
+        .lifecycle_pending = steamshine_lifecycle_pending.load(std::memory_order_acquire),
+      })
+    );
+  }
+
+  /**
    * @brief Return bounded per-client and network stream profiles.
    *
    * @param response The HTTP response object.
@@ -4644,6 +4675,7 @@ namespace confighttp {
     server.resource["^/api/steamshine/v1/system/update$"]["POST"] = steamshine_handler(steamshine_update_release);
     server.resource["^/api/steamshine/v1/system/update/status$"]["GET"] = steamshine_handler(steamshine_update_status);
     server.resource["^/api/steamshine/v1/status$"]["GET"] = steamshine_handler(steamshine_status);
+    server.resource["^/api/steamshine/v1/host/activity$"]["GET"] = steamshine_handler(steamshine_host_activity);
     server.resource["^/api/steamshine/v1/stream/profiles$"]["GET"] = steamshine_handler(steamshine_stream_profiles);
     server.resource["^/api/steamshine/v1/stream/profiles$"]["POST"] = steamshine_handler(steamshine_save_stream_profile);
     server.resource["^/api/steamshine/v1/stream/profiles/reset$"]["POST"] = steamshine_handler(steamshine_reset_stream_profile);

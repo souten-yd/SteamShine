@@ -997,6 +997,35 @@ namespace web {
     }
   }
 
+  nlohmann::json host_activity_json(const host_activity_t &activity) {
+    // Brace initialization would nest each array inside another one.
+    auto blockers = nlohmann::json::array();
+    auto cautions = nlohmann::json::array();
+    if (activity.active_streams > 0) {
+      blockers.emplace_back("streaming");
+    }
+    if (activity.game == steam_session::game_activity_e::running) {
+      blockers.emplace_back("game_running");
+    } else if (activity.game == steam_session::game_activity_e::unknown) {
+      blockers.emplace_back("game_state_unknown");
+    }
+    if (activity.lifecycle_pending) {
+      blockers.emplace_back("lifecycle_pending");
+    }
+    if (activity.application_running) {
+      cautions.emplace_back("application_running");
+    }
+    const bool safe {blockers.empty()};
+    return {
+      {"status", true},
+      {"schema_version", 1},
+      {"streaming", {{"active", activity.active_streams > 0}, {"sessions", activity.active_streams}}},
+      {"game", {{"state", steam_session::to_string(activity.game)}}},
+      {"application_running", activity.application_running},
+      {"power", {{"safe", safe}, {"blockers", std::move(blockers)}, {"cautions", std::move(cautions)}}},
+    };
+  }
+
   nlohmann::json StatusSnapshotService::snapshot() const {
     std::string render_node;
     const bool render_node_ready = steamos_virtual_session::encoder_render_node(render_node);

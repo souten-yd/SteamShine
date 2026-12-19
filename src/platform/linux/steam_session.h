@@ -81,6 +81,15 @@ namespace steam_session {
   };
 
   /**
+   * @brief Whether a Steam game is running for the current user.
+   */
+  enum class game_activity_e {
+    idle,  ///< No game process exists in a Steam game scope.
+    running,  ///< At least one game process exists in a Steam game scope.
+    unknown,  ///< Process metadata was insufficient to decide.
+  };
+
+  /**
    * @brief Verified Desktop Steam process and allow-listed shutdown environment.
    */
   struct migration_candidate_t {
@@ -136,6 +145,25 @@ namespace steam_session {
    * @return Candidate and fail-closed activity classification.
    */
   migration_candidate_t inspect_idle_stock_session(const target_session_t &target);
+
+  /**
+   * @brief Classify Steam game activity without requiring a resident Steam client.
+   *
+   * Unlike the migration checks, an absent Steam client is idle. A process
+   * known to be a game takes precedence over unreadable scope members.
+   *
+   * @param records Process snapshot.
+   * @param current_uid Required process owner.
+   * @return Game activity classification.
+   */
+  game_activity_e assess_game_activity(const std::vector<process_record_t> &records, int current_uid);
+
+  /**
+   * @brief Inspect live procfs for current-user Steam game activity.
+   *
+   * @return Game activity classification, or unknown when procfs is unavailable.
+   */
+  game_activity_e inspect_game_activity();
 
   /**
    * @brief Classify the current-user Steam singleton relative to one Gamescope target.
@@ -232,4 +260,12 @@ namespace steam_session {
    * @return Lowercase status label.
    */
   std::string_view to_string(migration_idle_result_e result);
+
+  /**
+   * @brief Return the stable game-activity spelling.
+   *
+   * @param activity Classification to serialize.
+   * @return Lowercase status label.
+   */
+  std::string_view to_string(game_activity_e activity);
 }  // namespace steam_session

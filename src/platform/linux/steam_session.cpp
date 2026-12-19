@@ -392,6 +392,50 @@ namespace steam_session {
 #endif
   }
 
+  game_activity_e assess_game_activity(const std::vector<process_record_t> &records, const int current_uid) {
+    auto activity {game_activity_e::idle};
+    for (const auto &record : records) {
+      if (record.uid != current_uid || !has_steam_game_scope_component(record.cgroup)) {
+        continue;
+      }
+      if (record.executable_name.empty()) {
+        activity = game_activity_e::unknown;
+        continue;
+      }
+      // Desktop launchers can place the Steam client itself in a Steam scope.
+      if (record.executable_name != "reaper" && record.executable_name != "steam" && record.executable_name != "steamwebhelper") {
+        return game_activity_e::running;
+      }
+    }
+    return activity;
+  }
+
+  game_activity_e inspect_game_activity() {
+#if defined(__linux__)
+    std::error_code error;
+    std::filesystem::directory_iterator entry {"/proc", error};
+    std::vector<process_record_t> records;
+    for (; !error && entry != std::filesystem::directory_iterator {}; entry.increment(error)) {
+      const auto name {entry->path().filename().string()};
+      if (!std::ranges::all_of(name, [](const unsigned char character) {
+            return std::isdigit(character);
+          })) {
+        continue;
+      }
+      if (auto record {read_process_record(entry->path())}) {
+        records.emplace_back(std::move(*record));
+      }
+    }
+    // This process is always visible, so an empty snapshot is a failed one.
+    if (error || records.empty()) {
+      return game_activity_e::unknown;
+    }
+    return assess_game_activity(records, static_cast<int>(::getuid()));
+#else
+    return game_activity_e::unknown;
+#endif
+  }
+
   migration_candidate_t assess_idle_stock_session(
     const std::vector<process_record_t> &records,
     const target_session_t &target,
@@ -618,6 +662,18 @@ namespace steam_session {
       case migration_idle_result_e::active_game:
         return "active_game";
       case migration_idle_result_e::unknown:
+        return "unknown";
+    }
+    return "unknown";
+  }
+
+  std::string_view to_string(const game_activity_e activity) {
+    switch (activity) {
+      case game_activity_e::idle:
+        return "idle";
+      case game_activity_e::running:
+        return "running";
+      case game_activity_e::unknown:
         return "unknown";
     }
     return "unknown";

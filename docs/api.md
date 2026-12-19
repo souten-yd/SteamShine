@@ -100,6 +100,34 @@ curl -u user:pass -H "X-CSRF-Token: your_token_here" \
 ## GET /api/virtual-input/status
 @copydoc confighttp::getVirtualInputStatus()
 
+## GET /api/steamshine/v1/host/activity
+@copydoc confighttp::steamshine_host_activity()
+
+Example response while a client is streaming a Steam game:
+```json
+{
+  "status": true,
+  "schema_version": 1,
+  "streaming": {"active": true, "sessions": 1},
+  "game": {"state": "running"},
+  "application_running": true,
+  "power": {
+    "safe": false,
+    "blockers": ["streaming", "game_running"],
+    "cautions": ["application_running"]
+  }
+}
+```
+
+| Field             | Values                                                                        |
+|:------------------|:------------------------------------------------------------------------------|
+| `game.state`      | `idle`, `running`, `unknown`. Covers games started by Steam.                  |
+| `power.blockers`  | `streaming`, `game_running`, `game_state_unknown`, `lifecycle_pending`        |
+| `power.cautions`  | `application_running`: an application launched by SteamShine is still open.   |
+
+A game that was not started by Steam appears only as `application_running`, and only when SteamShine
+launched it. Treat a failed request as unsafe.
+
 <div class="section_buttons">
 
 | Previous                                    |                                  Next |

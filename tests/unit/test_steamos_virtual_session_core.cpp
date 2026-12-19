@@ -1063,6 +1063,41 @@ namespace {
   }
 
   /**
+   * @brief Verify game activity detection without a resident Steam requirement.
+   */
+  TEST(SteamOSVirtualSessionCore, AssessesGameActivity) {
+    using enum steam_session::game_activity_e;
+    const steam_session::process_record_t game {
+      .pid = 60,
+      .uid = 1000,
+      .executable_name = "game",
+      .cgroup = "0::/user.slice/app-steam-app123-60.scope\n",
+    };
+    EXPECT_EQ(steam_session::assess_game_activity({}, 1000), idle);
+    EXPECT_EQ(steam_session::assess_game_activity({game}, 1000), running);
+    EXPECT_EQ(steam_session::assess_game_activity({game}, 1001), idle);
+
+    for (const auto *const name : {"reaper", "steam", "steamwebhelper"}) {
+      auto client {game};
+      client.executable_name = name;
+      EXPECT_EQ(steam_session::assess_game_activity({client}, 1000), idle) << name;
+    }
+
+    auto outside {game};
+    outside.cgroup = "0::/user.slice/app-steam@autostart.service\n";
+    EXPECT_EQ(steam_session::assess_game_activity({outside}, 1000), idle);
+
+    auto unreadable {game};
+    unreadable.executable_name.clear();
+    EXPECT_EQ(steam_session::assess_game_activity({unreadable}, 1000), unknown);
+    EXPECT_EQ(steam_session::assess_game_activity({unreadable, game}, 1000), running);
+
+    EXPECT_EQ(steam_session::to_string(idle), "idle");
+    EXPECT_EQ(steam_session::to_string(running), "running");
+    EXPECT_EQ(steam_session::to_string(unknown), "unknown");
+  }
+
+  /**
    * @brief Verify stock Game Mode handoff requires one idle vendor Steam instance.
    */
   TEST(SteamOSVirtualSessionCore, AssessesIdleStockSteamSession) {

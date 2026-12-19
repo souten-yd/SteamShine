@@ -593,6 +593,30 @@ TEST(WebServicesTest, SelectsOnlyExactStreamCapabilityProfile) {
 /**
  * @brief Verify first-connection registration records a client without changing its stream.
  */
+TEST(WebServicesTest, HostActivityAllowsPowerOnlyWhenKnownIdle) {
+  using enum steam_session::game_activity_e;
+  const auto idle_host = web::host_activity_json({.game = idle});
+  EXPECT_EQ(idle_host.at("schema_version"), 1);
+  EXPECT_FALSE(idle_host.at("streaming").at("active"));
+  EXPECT_EQ(idle_host.at("game").at("state"), "idle");
+  EXPECT_TRUE(idle_host.at("power").at("safe"));
+  EXPECT_TRUE(idle_host.at("power").at("blockers").is_array());
+  EXPECT_TRUE(idle_host.at("power").at("blockers").empty());
+
+  const auto busy = web::host_activity_json({.active_streams = 2, .application_running = true, .game = running, .lifecycle_pending = true});
+  EXPECT_EQ(busy.at("streaming").at("sessions"), 2);
+  EXPECT_FALSE(busy.at("power").at("safe"));
+  EXPECT_EQ(busy.at("power").at("blockers"), nlohmann::json({"streaming", "game_running", "lifecycle_pending"}));
+
+  const auto undetermined = web::host_activity_json({});
+  EXPECT_FALSE(undetermined.at("power").at("safe"));
+  EXPECT_EQ(undetermined.at("power").at("blockers"), nlohmann::json::array({"game_state_unknown"}));
+
+  const auto retained = web::host_activity_json({.application_running = true, .game = idle});
+  EXPECT_TRUE(retained.at("power").at("safe"));
+  EXPECT_EQ(retained.at("power").at("cautions"), nlohmann::json::array({"application_running"}));
+}
+
 TEST(WebServicesTest, RegistersConnectingClientWithAutomaticDefaults) {
   namespace fs = std::filesystem;
   const auto path {fs::temp_directory_path() / "steamshine-stream-profile-registration.json"};
