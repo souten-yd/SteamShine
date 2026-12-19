@@ -103,12 +103,18 @@ curl -u user:pass -H "X-CSRF-Token: your_token_here" \
 ## GET /api/steamshine/v1/host/activity
 @copydoc confighttp::steamshine_host_activity()
 
+Programs on the same host can read this endpoint without credentials:
+```bash
+curl -k https://127.0.0.1:47990/api/steamshine/v1/host/activity
+```
+Proxied requests, other addresses, and other host names still require authentication.
+
 Example response while a client is streaming a Steam game:
 ```json
 {
   "status": true,
   "schema_version": 1,
-  "streaming": {"active": true, "sessions": 1},
+  "streaming": {"state": "active", "active": true, "sessions": 1},
   "game": {"state": "running"},
   "application_running": true,
   "power": {
@@ -121,8 +127,9 @@ Example response while a client is streaming a Steam game:
 
 | Field             | Values                                                                        |
 |:------------------|:------------------------------------------------------------------------------|
+| `streaming.state` | `idle`, `starting` (a client connected and the stream is being prepared), `active` |
 | `game.state`      | `idle`, `running`, `unknown`. Covers games started by Steam.                  |
-| `power.blockers`  | `streaming`, `game_running`, `game_state_unknown`, `lifecycle_pending`        |
+| `power.blockers`  | `streaming`, `stream_starting`, `game_running`, `game_state_unknown`, `lifecycle_pending`        |
 | `power.cautions`  | `application_running`: an application launched by SteamShine is still open.   |
 
 A game that was not started by Steam appears only as `application_running`, and only when SteamShine

@@ -56,6 +56,18 @@ namespace confighttp {
    */
   std::string steamshine_page_content_security_policy(std::string_view host_header, std::uint16_t terminal_ws_port);
 
+  /**
+   * @brief Check whether a request came directly from a program on this host.
+   *
+   * Local reverse proxies also connect from loopback, so forwarding headers
+   * disqualify a request. Requiring a loopback Host rejects DNS rebinding.
+   *
+   * @param address Normalized remote address.
+   * @param headers Request headers.
+   * @return True only for a direct, unproxied loopback request.
+   */
+  bool is_direct_loopback_request(std::string_view address, const SimpleWeb::CaseInsensitiveMultimap &headers);
+
   // Type aliases for HTTPS server components
   using https_server_t = SimpleWeb::Server<SimpleWeb::HTTPS>;
   using resp_https_t = std::shared_ptr<typename SimpleWeb::ServerBase<SimpleWeb::HTTPS>::Response>;

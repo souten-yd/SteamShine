@@ -362,6 +362,13 @@ namespace nvhttp {
    */
   void erase_all_clients();
 
+  /**
+   * @brief Check whether an accepted launch or resume request is being prepared.
+   *
+   * @return True while the host prepares its display, encoder, or application.
+   */
+  bool launch_in_progress();
+
 #ifdef SUNSHINE_TESTS
   /**
    * @brief Test-only accessors for paired-client authorization state.

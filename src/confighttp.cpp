@@ -2769,11 +2769,32 @@ namespace confighttp {
     send_steamshine_response(response, status_snapshot_service.snapshot());
   }
 
+  bool is_direct_loopback_request(const std::string_view address, const SimpleWeb::CaseInsensitiveMultimap &headers) {
+    if (net::from_address(address) != net::PC) {
+      return false;
+    }
+    for (const auto *const name : {"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "Via"}) {
+      if (headers.contains(name)) {
+        return false;
+      }
+    }
+    if (headers.count("Host") != 1) {
+      return false;
+    }
+    std::string_view host {headers.find("Host")->second};
+    const auto port {host.rfind(':')};
+    if (port != std::string_view::npos && host.find(']', port) == std::string_view::npos) {
+      host = host.substr(0, port);
+    }
+    return host == "127.0.0.1" || host == "[::1]" || boost::iequals(host, "localhost");
+  }
+
   /**
    * @brief Report streaming and game activity so callers can judge power actions.
    *
-   * Accepts either a SteamShine browser session or basic authentication, so
-   * non-browser automation does not need to create a login session.
+   * Programs on this host may read it without credentials through a loopback
+   * address. Other callers need a SteamShine browser session or basic
+   * authentication.
    *
    * The response is a point-in-time observation, not a lock. `power.safe` is
    * true only when `power.blockers` is empty.
@@ -2786,13 +2807,21 @@ namespace confighttp {
   void steamshine_host_activity(const resp_https_t &response, const req_https_t &request) {
     const auto authorization {request->header.find("authorization")};
     const bool basic {authorization != request->header.end() && authorization->second.starts_with("Basic ")};
-    if (basic ? !authenticate(response, request) : require_steamshine_session(response, request).empty()) {
+    if (basic) {
+      if (!authenticate(response, request)) {
+        return;
+      }
+    } else if (!is_direct_loopback_request(net::addr_to_normalized_string(request->remote_endpoint().address()), request->header) && require_steamshine_session(response, request).empty()) {
       return;
     }
+    // Read the launch stages first so a stream cannot advance past both checks.
+    const bool stream_starting {nvhttp::launch_in_progress() || rtsp_stream::launch_session_pending()};
+    const int active_streams {rtsp_stream::session_count()};
     send_steamshine_response(
       response,
       web::host_activity_json({
-        .active_streams = rtsp_stream::session_count(),
+        .active_streams = active_streams,
+        .stream_starting = stream_starting,
         .application_running = proc::proc.running() > 0,
         .game = steam_session::inspect_game_activity(),
         .lifecycle_pending = steamshine_lifecycle_pending.load(std::memory_order_acquire),

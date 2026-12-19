@@ -620,8 +620,29 @@ TEST_F(ConfigHttpTest, PairingRestApiListsAuthenticatedPendingRequests) {
   EXPECT_EQ(body.at("pairings").front().at("address"), "192.0.2.30");
 }
 
+TEST_F(ConfigHttpTest, HostActivityAllowsOnlyDirectLoopbackAccess) {
+  using headers_t = SimpleWeb::CaseInsensitiveMultimap;
+  for (const auto *const host : {"127.0.0.1:47990", "localhost:47990", "LOCALHOST", "[::1]:47990", "[::1]"}) {
+    EXPECT_TRUE(confighttp::is_direct_loopback_request("127.0.0.1", headers_t {{"Host", host}})) << host;
+  }
+  EXPECT_TRUE(confighttp::is_direct_loopback_request("::1", headers_t {{"Host", "[::1]:47990"}}));
+  for (const auto *const host : {"example.com", "localhost.example.com:47990", "192.168.1.2:47990", "127.0.0.1@example.com", ""}) {
+    EXPECT_FALSE(confighttp::is_direct_loopback_request("127.0.0.1", headers_t {{"Host", host}})) << host;
+  }
+  for (const auto *const name : {"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Real-IP", "via"}) {
+    EXPECT_FALSE(confighttp::is_direct_loopback_request("127.0.0.1", headers_t {{"Host", "localhost"}, {name, "x"}})) << name;
+  }
+  EXPECT_FALSE(confighttp::is_direct_loopback_request("127.0.0.1", headers_t {}));
+  EXPECT_FALSE(confighttp::is_direct_loopback_request("127.0.0.1", headers_t {{"Host", "localhost"}, {"Host", "example.com"}}));
+  EXPECT_FALSE(confighttp::is_direct_loopback_request("192.168.1.2", headers_t {{"Host", "localhost"}}));
+
+  EXPECT_EQ(client->request("GET", "/host-activity-test")->status_code, "200 OK");
+}
+
 TEST_F(ConfigHttpTest, HostActivityRequiresAuthentication) {
-  EXPECT_EQ(client->request("GET", "/host-activity-test")->status_code, "401 Unauthorized");
+  SimpleWeb::CaseInsensitiveMultimap proxied;
+  proxied.emplace("X-Forwarded-For", "192.0.2.30");
+  EXPECT_EQ(client->request("GET", "/host-activity-test", "", proxied)->status_code, "401 Unauthorized");
 
   SimpleWeb::CaseInsensitiveMultimap headers;
   headers.emplace("Authorization", create_auth_header("testuser", "wrong"));

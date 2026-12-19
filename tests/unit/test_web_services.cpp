@@ -608,6 +608,14 @@ TEST(WebServicesTest, HostActivityAllowsPowerOnlyWhenKnownIdle) {
   EXPECT_FALSE(busy.at("power").at("safe"));
   EXPECT_EQ(busy.at("power").at("blockers"), nlohmann::json({"streaming", "game_running", "lifecycle_pending"}));
 
+  const auto starting = web::host_activity_json({.stream_starting = true, .game = idle});
+  EXPECT_EQ(idle_host.at("streaming").at("state"), "idle");
+  EXPECT_EQ(busy.at("streaming").at("state"), "active");
+  EXPECT_EQ(starting.at("streaming").at("state"), "starting");
+  EXPECT_FALSE(starting.at("streaming").at("active"));
+  EXPECT_FALSE(starting.at("power").at("safe"));
+  EXPECT_EQ(starting.at("power").at("blockers"), nlohmann::json::array({"stream_starting"}));
+
   const auto undetermined = web::host_activity_json({});
   EXPECT_FALSE(undetermined.at("power").at("safe"));
   EXPECT_EQ(undetermined.at("power").at("blockers"), nlohmann::json::array({"game_state_unknown"}));

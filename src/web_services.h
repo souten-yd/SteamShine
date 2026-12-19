@@ -356,6 +356,7 @@ namespace web {
    */
   struct host_activity_t {
     int active_streams {0};  ///< Number of active streaming sessions.
+    bool stream_starting {false};  ///< Whether an accepted client has not started streaming yet.
     bool application_running {false};  ///< Whether SteamShine retains a launched application.
     steam_session::game_activity_e game {steam_session::game_activity_e::unknown};  ///< Steam game activity.
     bool lifecycle_pending {false};  ///< Whether a service or host stop is already in progress.

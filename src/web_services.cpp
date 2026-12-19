@@ -1004,6 +1004,9 @@ namespace web {
     if (activity.active_streams > 0) {
       blockers.emplace_back("streaming");
     }
+    if (activity.stream_starting) {
+      blockers.emplace_back("stream_starting");
+    }
     if (activity.game == steam_session::game_activity_e::running) {
       blockers.emplace_back("game_running");
     } else if (activity.game == steam_session::game_activity_e::unknown) {
@@ -1016,10 +1019,11 @@ namespace web {
       cautions.emplace_back("application_running");
     }
     const bool safe {blockers.empty()};
+    const char *const stream_state {activity.active_streams > 0 ? "active" : (activity.stream_starting ? "starting" : "idle")};
     return {
       {"status", true},
       {"schema_version", 1},
-      {"streaming", {{"active", activity.active_streams > 0}, {"sessions", activity.active_streams}}},
+      {"streaming", {{"state", stream_state}, {"active", activity.active_streams > 0}, {"sessions", activity.active_streams}}},
       {"game", {{"state", steam_session::to_string(activity.game)}}},
       {"application_running", activity.application_running},
       {"power", {{"safe", safe}, {"blockers", std::move(blockers)}, {"cautions", std::move(cautions)}}},

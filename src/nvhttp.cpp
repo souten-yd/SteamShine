@@ -7,6 +7,7 @@
 
 // standard includes
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -198,6 +199,8 @@ namespace nvhttp {
   }
 
   client_t client_root;  ///< In-memory representation of the paired-client database.
+  std::atomic<int> launches_in_progress {0};  ///< Accepted launch and resume requests still being prepared.
+
   std::atomic<uint32_t> session_id_counter;  ///< Monotonic counter used to allocate GameStream session IDs.
 
   // Set by TLS verify callback, read by launch/resume handler (single-threaded HTTPS server)
@@ -1345,6 +1348,10 @@ namespace nvhttp {
     }
   }
 
+  bool launch_in_progress() {
+    return launches_in_progress.load() > 0;
+  }
+
   /**
    * @brief Launch the requested application for a GameStream session.
    *
@@ -1397,6 +1404,11 @@ namespace nvhttp {
 
       return;
     }
+
+    ++launches_in_progress;
+    const auto launch_progress {util::fail_guard([]() {
+      --launches_in_progress;
+    })};
 
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
@@ -1566,6 +1578,11 @@ namespace nvhttp {
 
       return;
     }
+
+    ++launches_in_progress;
+    const auto launch_progress {util::fail_guard([]() {
+      --launches_in_progress;
+    })};
 
     // Newer Moonlight clients send localAudioPlayMode on /resume too,
     // so we should use it if it's present in the args and there are

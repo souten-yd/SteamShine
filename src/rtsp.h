@@ -79,6 +79,13 @@ namespace rtsp_stream {
   int session_count();
 
   /**
+   * @brief Check whether a launched session is still waiting for its client.
+   *
+   * @return True between a successful launch and the client's stream connection.
+   */
+  bool launch_session_pending();
+
+  /**
    * @brief Return the canonical state for the newest active stream session.
    *
    * @return Active negotiation snapshot, or an empty optional when no stream exists.
