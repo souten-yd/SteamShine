@@ -167,10 +167,40 @@ namespace steam_session {
      * @param by_pid Records indexed by PID.
      * @return True only when one independent target-membership signal matches.
      */
-    bool belongs_to_target(const process_record_t &record, const target_session_t &target, const std::unordered_map<int, const process_record_t *> &by_pid) {
+    bool belongs_directly_to_target(const process_record_t &record, const target_session_t &target, const std::unordered_map<int, const process_record_t *> &by_pid) {
       const bool runtime_match {!target.runtime_directory.empty() && record.xdg_runtime_directory == target.runtime_directory && !target.wayland_display.empty() && record.wayland_display == target.wayland_display};
       const bool cgroup_match {!target.cgroup.empty() && record.cgroup == target.cgroup && is_gamescope_specific_cgroup(target.cgroup)};
       return runtime_match || cgroup_match || belongs_to_vendor_game_mode(record, target) || has_target_parent(record, by_pid, target.gamescope_pid);
+    }
+
+    /**
+     * @brief Check membership in a target Gamescope, including nested Steam clients.
+     *
+     * Steam runs its client and helpers in a container whose display variables
+     * are rewritten. Such a process belongs to the Steam client that started it.
+     *
+     * @param record Steam-family process metadata.
+     * @param target Target Gamescope identity.
+     * @param by_pid Records indexed by PID.
+     * @return True when the process or a Steam client of the same user above it matches.
+     */
+    bool belongs_to_target(const process_record_t &record, const target_session_t &target, const std::unordered_map<int, const process_record_t *> &by_pid) {
+      if (belongs_directly_to_target(record, target, by_pid)) {
+        return true;
+      }
+      int current_pid {record.parent_pid};
+      for (size_t depth {}; current_pid > 0 && depth < by_pid.size(); ++depth) {
+        const auto current {by_pid.find(current_pid)};
+        if (current == by_pid.end()) {
+          return false;
+        }
+        const auto &ancestor {*current->second};
+        if (ancestor.executable_name == "steam" && ancestor.uid == record.uid && belongs_directly_to_target(ancestor, target, by_pid)) {
+          return true;
+        }
+        current_pid = ancestor.parent_pid;
+      }
+      return false;
     }
 
     /**

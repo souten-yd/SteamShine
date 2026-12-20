@@ -912,6 +912,63 @@ namespace {
   }
 
   /**
+   * @brief Verify a containerized Steam client is attributed to the client that started it.
+   */
+  TEST(SteamOSVirtualSessionCore, AttributesContainerizedSteamToItsLauncher) {
+    using steam_session::instance_location_e;
+    using steam_session::process_record_t;
+    const steam_session::target_session_t target {
+      .gamescope_pid = 100,
+      .runtime_directory = "/run/user/1000/steamshine/session-1",
+      .wayland_display = "gamescope-0",
+    };
+    const process_record_t launcher {
+      .pid = 201,
+      .uid = 1000,
+      .parent_pid = 200,
+      .start_time = 20,
+      .executable_name = "steam",
+      .executable_path = "/home/deck/.local/share/Steam/steamrt64/steam",
+      .xdg_runtime_directory = target.runtime_directory,
+      .wayland_display = target.wayland_display,
+    };
+    const process_record_t container {
+      .pid = 202,
+      .uid = 1000,
+      .parent_pid = 201,
+      .start_time = 21,
+      .executable_name = "pv-adverb",
+      .xdg_runtime_directory = "/run/user/1000",
+      .wayland_display = "wayland-0",
+    };
+    auto client {container};
+    client.pid = 203;
+    client.parent_pid = 202;
+    client.start_time = 22;
+    client.executable_name = "steam";
+    auto helper {client};
+    helper.pid = 204;
+    helper.parent_pid = 203;
+    helper.executable_name = "steamwebhelper";
+
+    const auto selected {steam_session::select_resident_environment({client, helper, container, launcher}, target, 1000)};
+    ASSERT_TRUE(selected);
+    EXPECT_EQ(selected->steam_pid, 201);
+    EXPECT_EQ(selected->wayland_display, "gamescope-0");
+    EXPECT_EQ(steam_session::classify_instance_location({launcher, container, client, helper}, target), instance_location_e::inside_target_gamescope);
+
+    auto desktop_launcher {launcher};
+    desktop_launcher.xdg_runtime_directory = "/run/user/1000";
+    desktop_launcher.wayland_display = "wayland-0";
+    EXPECT_FALSE(steam_session::select_resident_environment({desktop_launcher, container, client}, target, 1000));
+    EXPECT_EQ(steam_session::classify_instance_location({desktop_launcher, container, client}, target), instance_location_e::outside_target_gamescope);
+
+    auto orphan {client};
+    orphan.parent_pid = 1;
+    EXPECT_FALSE(steam_session::select_resident_environment({launcher, orphan}, target, 1000));
+  }
+
+  /**
    * @brief Verify resident Steam endpoint selection checks UID, start time, and uniqueness.
    */
   TEST(SteamOSVirtualSessionCore, SelectsOnlyVerifiedResidentSteamEnvironment) {
